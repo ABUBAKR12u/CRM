@@ -1,31 +1,41 @@
 from fastapi import APIRouter, Depends
-from sqlalchemy import case, func, select
+from sqlalchemy import func, select
 
 from app.database.Base import MyDb
+from app.model.memberships import Membership, Role
 from app.model.tasks import Task, TaskStatus
-from app.model.users import Role, User
-from app.scheme.users import TeamMemberResponse, UserResponse
+from app.scheme.members import TeamMemberResponse
 from app.utils.security import require_role
 
 router = APIRouter(tags=["Team"], prefix="/team")
 
 
 @router.get("/", response_model=list[TeamMemberResponse])
-async def list_team(db: MyDb, current_user: User = Depends(require_role(Role.MANAGER))):
-    query = (
-        select(
-            User,
-            func.count(case((Task.status.in_([TaskStatus.TODO, TaskStatus.IN_PROGRESS]), Task.id))),
-            func.count(case((Task.status == TaskStatus.REVIEW, Task.id))),
-            func.count(case((Task.status == TaskStatus.DONE, Task.id))),
+async def list_team(db: MyDb, current_member=Depends(require_role(Role.manager))):
+    organization_id = current_member.organization_id
+    result = await db.execute(
+        select(Membership).where(
+            Membership.organization_id == organization_id,
+            Membership.manager_id == current_member.user_id,
+            Membership.is_active,
         )
-        .outerjoin(Task, Task.assignee_id == User.id)
-        .where(User.manager_id == current_user.id, User.active)
-        .group_by(User.id)
-        .order_by(User.name)
     )
-    result = await db.execute(query)
-    return [
-        TeamMemberResponse(**UserResponse.model_validate(user).model_dump(), open=open_, review=review, done=done)
-        for user, open_, review, done in result
-    ]
+    team = sorted(result.scalars(), key=lambda member: member.name)
+    counts = await db.execute(
+        select(Task.assignee_id, Task.status, func.count(Task.id))
+        .where(Task.organization_id == organization_id, Task.assignee_id.in_([m.user_id for m in team]))
+        .group_by(Task.assignee_id, Task.status)
+    )
+    stats: dict[int, dict[TaskStatus, int]] = {}
+    for assignee_id, task_status, count in counts:
+        stats.setdefault(assignee_id, {})[task_status] = count
+
+    rows = []
+    for member in team:
+        mine = stats.get(member.user_id, {})
+        row = TeamMemberResponse.model_validate(member)
+        row.open = mine.get(TaskStatus.todo, 0) + mine.get(TaskStatus.in_progress, 0)
+        row.review = mine.get(TaskStatus.review, 0)
+        row.done = mine.get(TaskStatus.done, 0)
+        rows.append(row)
+    return rows

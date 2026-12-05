@@ -1,189 +1,118 @@
-from datetime import date, timedelta
+import pytest
 
-from httpx import AsyncClient
+from tests.conftest import login
 
-from app.model.tasks import TaskStatus
-from tests.conftest import auth, make_task
-
-BASE = "/tasks"
+pytestmark = pytest.mark.asyncio
+API = "/api/v1"
 
 
-def new_task(assignee_id: int, **fields) -> dict:
-    due = (date.today() + timedelta(days=5)).isoformat()
-    return {"title": "Byudjet rejasi", "assigneeId": assignee_id, "priority": "high", "due": due, **fields}
+def task_data(assignee_id, **extra):
+    return {"title": "Oylik hisobot", "assignee_id": assignee_id, "priority": "high", "due": "2030-01-10", **extra}
 
 
-async def set_status(client: AsyncClient, task_id: int, headers: dict, status: str, note: str | None = None):
-    return await client.patch(f"{BASE}/{task_id}/status", json={"status": status, "note": note}, headers=headers)
+async def create_task(client, headers, assignee_id, **extra):
+    response = await client.post(f"{API}/tasks/", json=task_data(assignee_id, **extra), headers=headers)
+    assert response.status_code == 201, response.text
+    return response.json()
 
 
-class TestListTasks:
-    async def test_visibility_by_role(self, client: AsyncClient, people, db):
-        own = await make_task(db, people["employee"], people["manager"], title="Own")
-        foreign = await make_task(db, people["outsider"], people["other_manager"], title="Foreign")
+async def test_who_can_create_and_assign(client, company):
+    admin = await login(client, "admin@alfa.uz")
+    manager = await login(client, "manager@alfa.uz")
+    employee = await login(client, "employee@alfa.uz")
 
-        employee = await client.get(BASE + "/", headers=await auth(client, people["employee"]))
-        manager = await client.get(BASE + "/", headers=await auth(client, people["manager"]))
-        admin = await client.get(BASE + "/", headers=await auth(client, people["admin"]))
+    assert (await client.post(f"{API}/tasks/", json=task_data(company.employee), headers=employee)).status_code == 403
+    not_team = await client.post(f"{API}/tasks/", json=task_data(company.other), headers=manager)
+    assert not_team.status_code == 400 and not_team.json()["detail"] == "invalidAssignee"
+    foreign = await client.post(f"{API}/tasks/", json=task_data(company.employee_b), headers=admin)
+    assert foreign.status_code == 400 and foreign.json()["detail"] == "invalidAssignee"
 
-        assert [task["id"] for task in employee.json()] == [own.id]
-        assert [task["id"] for task in manager.json()] == [own.id]
-        assert {task["id"] for task in admin.json()} == {own.id, foreign.id}
-
-    async def test_sorted_by_due(self, client: AsyncClient, people, db):
-        late = await make_task(db, people["employee"], people["manager"], due_in=9)
-        soon = await make_task(db, people["employee"], people["manager"], due_in=1)
-        resp = await client.get(BASE + "/", headers=await auth(client, people["employee"]))
-        assert [task["id"] for task in resp.json()] == [soon.id, late.id]
-
-    async def test_response_fields(self, client: AsyncClient, people, db):
-        await make_task(db, people["employee"], people["manager"])
-        task = (await client.get(BASE + "/", headers=await auth(client, people["employee"]))).json()[0]
-        assert task["assigneeName"] == "Dilshod Karimov"
-        assert task["creatorName"] == "Malika Rahimova"
-        assert task["can"] == {"manage": False, "advance": ["in_progress"]}
-
-    async def test_manager_permissions(self, client: AsyncClient, people, db):
-        await make_task(db, people["employee"], people["manager"], status=TaskStatus.REVIEW)
-        task = (await client.get(BASE + "/", headers=await auth(client, people["manager"]))).json()[0]
-        assert task["can"] == {"manage": True, "advance": ["done", "in_progress"]}
-
-    async def test_no_auth(self, client: AsyncClient):
-        assert (await client.get(BASE + "/")).status_code == 401
+    task = await create_task(client, manager, company.employee, description="Yanvar")
+    assert task["creator_name"] == "Malika Rahbar" and task["assignee_name"] == "Elyor Xodim"
+    assert task["status"] == "todo" and task["can"] == {"manage": True, "advance": []}
+    assignees = (await client.get(f"{API}/tasks/assignees", headers=admin)).json()
+    assert {row["id"] for row in assignees} == {company.manager, company.employee, company.other}
 
 
-class TestAssignees:
-    async def test_manager_gets_team(self, client: AsyncClient, people):
-        resp = await client.get(BASE + "/assignees", headers=await auth(client, people["manager"]))
-        assert [user["name"] for user in resp.json()] == ["Dilshod Karimov"]
+async def test_visibility_by_role_and_organization(client, company):
+    admin = await login(client, "admin@alfa.uz")
+    manager = await login(client, "manager@alfa.uz")
+    employee = await login(client, "employee@alfa.uz")
+    other = await login(client, "other@alfa.uz")
+    admin_b = await login(client, "admin@beta.uz")
+    team_task = await create_task(client, manager, company.employee)
+    await create_task(client, admin, company.other)
+    beta_task = await create_task(client, admin_b, company.employee_b)
 
-    async def test_admin_gets_non_admins(self, client: AsyncClient, people):
-        resp = await client.get(BASE + "/assignees", headers=await auth(client, people["admin"]))
-        assert len(resp.json()) == 4
+    def titles(page):
+        return sorted(row["id"] for row in page.json()["items"])
 
-    async def test_employee_gets_nobody(self, client: AsyncClient, people):
-        resp = await client.get(BASE + "/assignees", headers=await auth(client, people["employee"]))
-        assert resp.json() == []
-
-
-class TestAddTask:
-    async def test_manager_assigns_team(self, client: AsyncClient, people):
-        headers = await auth(client, people["manager"])
-        resp = await client.post(BASE + "/", json=new_task(people["employee"].id), headers=headers)
-        assert resp.status_code == 201
-        body = resp.json()
-        assert body["status"] == "todo"
-        assert body["creatorId"] == people["manager"].id
-        assert body["assigneeName"] == "Dilshod Karimov"
-
-    async def test_manager_outside_team(self, client: AsyncClient, people):
-        headers = await auth(client, people["manager"])
-        resp = await client.post(BASE + "/", json=new_task(people["outsider"].id), headers=headers)
-        assert resp.status_code == 400
-        assert resp.json()["detail"] == "invalidAssignee"
-
-    async def test_employee_forbidden(self, client: AsyncClient, people):
-        headers = await auth(client, people["employee"])
-        resp = await client.post(BASE + "/", json=new_task(people["employee"].id), headers=headers)
-        assert resp.status_code == 403
-
-    async def test_validation(self, client: AsyncClient, people):
-        headers = await auth(client, people["manager"])
-        resp = await client.post(
-            BASE + "/", json=new_task(people["employee"].id, title="ab", due="31-12-2026"), headers=headers
-        )
-        assert resp.status_code == 422
+    assert len(titles(await client.get(f"{API}/tasks/", headers=admin))) == 2
+    assert titles(await client.get(f"{API}/tasks/", headers=manager)) == [team_task["id"]]
+    assert titles(await client.get(f"{API}/tasks/", headers=employee)) == [team_task["id"]]
+    assert titles(await client.get(f"{API}/tasks/", headers=admin_b)) == [beta_task["id"]]
+    assert (await client.get(f"{API}/tasks/{team_task['id']}", headers=other)).status_code == 404
+    assert (await client.get(f"{API}/tasks/{team_task['id']}", headers=admin_b)).status_code == 404
+    assert (await client.delete(f"{API}/tasks/{team_task['id']}", headers=admin_b)).status_code == 404
+    assert (await client.get(f"{API}/tasks/{beta_task['id']}", headers=admin)).status_code == 404
 
 
-class TestUpdateTask:
-    async def test_manager_edits(self, client: AsyncClient, people, db):
-        task = await make_task(db, people["employee"], people["manager"])
-        headers = await auth(client, people["manager"])
-        resp = await client.patch(
-            f"{BASE}/{task.id}", json={"title": "  Yangi nom  ", "priority": "low"}, headers=headers
-        )
-        assert resp.status_code == 200
-        assert resp.json()["title"] == "Yangi nom"
-        assert resp.json()["priority"] == "low"
+async def test_status_flow(client, company):
+    manager = await login(client, "manager@alfa.uz")
+    employee = await login(client, "employee@alfa.uz")
+    task = await create_task(client, manager, company.employee)
+    url = f"{API}/tasks/{task['id']}/status"
 
-    async def test_employee_cannot_edit(self, client: AsyncClient, people, db):
-        task = await make_task(db, people["employee"], people["manager"])
-        headers = await auth(client, people["employee"])
-        resp = await client.patch(f"{BASE}/{task.id}", json={"title": "Yangi nom"}, headers=headers)
-        assert resp.status_code == 403
+    jump = await client.patch(url, json={"status": "review"}, headers=employee)
+    assert jump.status_code == 409 and jump.json()["detail"] == "invalidTransition"
+    started = await client.patch(url, json={"status": "in_progress"}, headers=employee)
+    assert started.json()["can"]["advance"] == ["todo", "review"]
+    await client.patch(url, json={"status": "review"}, headers=employee)
+    assert (await client.patch(url, json={"status": "done"}, headers=employee)).status_code == 403
 
-    async def test_empty_patch(self, client: AsyncClient, people, db):
-        task = await make_task(db, people["employee"], people["manager"])
-        resp = await client.patch(f"{BASE}/{task.id}", json={}, headers=await auth(client, people["manager"]))
-        assert resp.status_code == 400
-        assert resp.json()["detail"] == "empty"
+    no_note = await client.patch(url, json={"status": "in_progress", "note": "ok"}, headers=manager)
+    assert no_note.status_code == 400 and no_note.json()["detail"] == "noteRequired"
+    returned = await client.patch(url, json={"status": "in_progress", "note": "Raqamlarni tekshiring"}, headers=manager)
+    assert returned.json()["note"] == "Raqamlarni tekshiring"
 
-    async def test_reassign_outside_team(self, client: AsyncClient, people, db):
-        task = await make_task(db, people["employee"], people["manager"])
-        headers = await auth(client, people["manager"])
-        resp = await client.patch(f"{BASE}/{task.id}", json={"assigneeId": people["outsider"].id}, headers=headers)
-        assert resp.status_code == 400
-
-    async def test_hidden_task(self, client: AsyncClient, people, db):
-        task = await make_task(db, people["outsider"], people["other_manager"])
-        headers = await auth(client, people["manager"])
-        resp = await client.patch(f"{BASE}/{task.id}", json={"title": "Yangi nom"}, headers=headers)
-        assert resp.status_code == 404
+    await client.patch(url, json={"status": "review"}, headers=employee)
+    done = await client.patch(url, json={"status": "done"}, headers=manager)
+    assert done.json()["status"] == "done" and done.json()["note"] is None
 
 
-class TestTaskStatus:
-    async def test_employee_flow_to_review(self, client: AsyncClient, people, db):
-        task = await make_task(db, people["employee"], people["manager"])
-        headers = await auth(client, people["employee"])
-        assert (await set_status(client, task.id, headers, "in_progress")).status_code == 200
-        resp = await set_status(client, task.id, headers, "review")
-        assert resp.status_code == 200
-        assert resp.json()["can"]["advance"] == []
+async def test_update_and_delete(client, company):
+    manager = await login(client, "manager@alfa.uz")
+    employee = await login(client, "employee@alfa.uz")
+    task = await create_task(client, manager, company.employee)
+    url = f"{API}/tasks/{task['id']}"
 
-    async def test_employee_cannot_finish(self, client: AsyncClient, people, db):
-        task = await make_task(db, people["employee"], people["manager"], status=TaskStatus.REVIEW)
-        resp = await set_status(client, task.id, await auth(client, people["employee"]), "done")
-        assert resp.status_code == 403
+    assert (await client.patch(url, json={"title": "Boshqa"}, headers=employee)).status_code == 403
+    assert (await client.patch(url, json={}, headers=manager)).status_code == 400
+    assert (await client.patch(url, json={"assignee_id": company.other}, headers=manager)).status_code == 400
+    updated = await client.patch(url, json={"title": "Choraklik hisobot", "priority": "low"}, headers=manager)
+    assert updated.json()["title"] == "Choraklik hisobot" and updated.json()["priority"] == "low"
 
-    async def test_invalid_transition(self, client: AsyncClient, people, db):
-        task = await make_task(db, people["employee"], people["manager"])
-        resp = await set_status(client, task.id, await auth(client, people["employee"]), "review")
-        assert resp.status_code == 409
-        assert resp.json()["detail"] == "invalidTransition"
-
-    async def test_manager_approves(self, client: AsyncClient, people, db):
-        task = await make_task(db, people["employee"], people["manager"], status=TaskStatus.REVIEW)
-        resp = await set_status(client, task.id, await auth(client, people["manager"]), "done")
-        assert resp.status_code == 200
-        assert resp.json()["status"] == "done"
-
-    async def test_return_requires_note(self, client: AsyncClient, people, db):
-        task = await make_task(db, people["employee"], people["manager"], status=TaskStatus.REVIEW)
-        resp = await set_status(client, task.id, await auth(client, people["manager"]), "in_progress", "  ")
-        assert resp.status_code == 400
-        assert resp.json()["detail"] == "noteRequired"
-
-    async def test_return_with_note(self, client: AsyncClient, people, db):
-        task = await make_task(db, people["employee"], people["manager"], status=TaskStatus.REVIEW)
-        headers = await auth(client, people["manager"])
-        resp = await set_status(client, task.id, headers, "in_progress", "Jadvalni to'ldiring")
-        assert resp.json()["note"] == "Jadvalni to'ldiring"
-        resp = await set_status(client, task.id, await auth(client, people["employee"]), "review")
-        assert resp.json()["note"] is None
+    assert (await client.delete(url, headers=employee)).status_code == 403
+    assert (await client.delete(url, headers=manager)).status_code == 200
+    assert (await client.get(url, headers=manager)).status_code == 404
 
 
-class TestDeleteTask:
-    async def test_manager_deletes(self, client: AsyncClient, people, db):
-        task = await make_task(db, people["employee"], people["manager"])
-        resp = await client.delete(f"{BASE}/{task.id}", headers=await auth(client, people["manager"]))
-        assert resp.status_code == 200
-        assert resp.json()["msg"] == "Task deleted successfully"
+async def test_team_and_dashboard(client, company):
+    admin = await login(client, "admin@alfa.uz")
+    manager = await login(client, "manager@alfa.uz")
+    employee = await login(client, "employee@alfa.uz")
+    first = await create_task(client, manager, company.employee, due="2020-01-01")
+    await create_task(client, manager, company.employee)
+    await client.patch(f"{API}/tasks/{first['id']}/status", json={"status": "in_progress"}, headers=employee)
+    await client.patch(f"{API}/tasks/{first['id']}/status", json={"status": "review"}, headers=employee)
 
-    async def test_employee_forbidden(self, client: AsyncClient, people, db):
-        task = await make_task(db, people["employee"], people["manager"])
-        resp = await client.delete(f"{BASE}/{task.id}", headers=await auth(client, people["employee"]))
-        assert resp.status_code == 403
+    assert (await client.get(f"{API}/team/", headers=admin)).status_code == 403
+    team = (await client.get(f"{API}/team/", headers=manager)).json()
+    assert [(row["name"], row["open"], row["review"], row["done"]) for row in team] == [("Elyor Xodim", 1, 1, 0)]
 
-    async def test_not_found(self, client: AsyncClient, people):
-        resp = await client.delete(f"{BASE}/99999", headers=await auth(client, people["admin"]))
-        assert resp.status_code == 404
+    stats = (await client.get(f"{API}/dashboard/stats", headers=manager)).json()
+    assert stats == {"users": 4, "team_tasks": 2, "pending": 1, "late": 1, "my_tasks": 0, "done": 0}
+    mine = (await client.get(f"{API}/dashboard/stats", headers=employee)).json()
+    assert mine["my_tasks"] == 2 and mine["pending"] == 0
+    beta = (await client.get(f"{API}/dashboard/stats", headers=await login(client, "admin@beta.uz"))).json()
+    assert beta == {"users": 2, "team_tasks": 0, "pending": 0, "late": 0, "my_tasks": 0, "done": 0}

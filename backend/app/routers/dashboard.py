@@ -1,31 +1,34 @@
-from datetime import UTC, datetime, timedelta
+from datetime import date
 
 from fastapi import APIRouter
 from sqlalchemy import func, select
 
 from app.database.Base import MyDb
+from app.model.memberships import Membership
 from app.model.tasks import TaskStatus
-from app.model.users import User
-from app.scheme.dashboard import StatsResponse
+from app.scheme.tasks import DashboardStats
 from app.utils.permissions import can_manage, visible_tasks
-from app.utils.security import CurrentUser
+from app.utils.security import CurrentMember
 
 router = APIRouter(tags=["Dashboard"], prefix="/dashboard")
 
 
-@router.get("/stats", response_model=StatsResponse)
-async def get_stats(db: MyDb, current_user: CurrentUser):
-    tasks = (await db.execute(visible_tasks(current_user))).scalars().all()
-    now = datetime.now(UTC)
-    week_ago = now - timedelta(days=7)
-    open_tasks = [task for task in tasks if task.status is not TaskStatus.DONE]
-    mine = [task for task in tasks if task.assignee_id == current_user.id]
-
-    return StatsResponse(
-        users=await db.scalar(select(func.count()).select_from(User).where(User.active)),
-        team_tasks=len(open_tasks),
-        pending=sum(task.status is TaskStatus.REVIEW and can_manage(current_user, task) for task in tasks),
-        late=sum(task.due < now.date() for task in open_tasks),
-        my_tasks=sum(task.status is not TaskStatus.DONE for task in mine),
-        done_week=sum(task.status is TaskStatus.DONE and task.updated_at >= week_ago for task in mine),
+@router.get("/stats", response_model=DashboardStats)
+async def get_stats(db: MyDb, current_member: CurrentMember):
+    tasks = (await db.execute(visible_tasks(current_member))).scalars().all()
+    users = await db.scalar(
+        select(func.count(Membership.id)).where(
+            Membership.organization_id == current_member.organization_id, Membership.is_active
+        )
     )
+    today = date.today()
+    open_tasks = [task for task in tasks if task.status is not TaskStatus.done]
+    mine = [task for task in tasks if task.assignee_id == current_member.user_id]
+    return {
+        "users": users,
+        "team_tasks": len(open_tasks),
+        "pending": sum(task.status is TaskStatus.review and can_manage(current_member, task) for task in tasks),
+        "late": sum(task.due < today for task in open_tasks),
+        "my_tasks": sum(task.status is not TaskStatus.done for task in mine),
+        "done": sum(task.status is TaskStatus.done for task in mine),
+    }

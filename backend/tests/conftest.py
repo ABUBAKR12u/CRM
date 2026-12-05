@@ -1,131 +1,141 @@
-import asyncio
-from datetime import date, timedelta
+from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import create_engine, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.database.Base import Base
-from app.database.connection import create_database, get_db
+from app.database.connection import get_db
 from app.main import app
-from app.model.tasks import Priority, Task, TaskStatus
-from app.model.users import Role, User
+from app.model.memberships import Membership, Role
+from app.model.organizations import Organization
+from app.model.users import User
 from app.utils.config import settings
-from app.utils.rate_limiting import LIMITERS
-from app.utils.security import hash_password
+from app.utils.rate_limiting import limiter_by_ip_address
+from app.utils.security import pwd_context
 
-TEST_DB_URL = settings.DATABASE_URL.set(database=f"{settings.DB_NAME}_test")
-PASSWORD = "Secret#2026"
-PASSWORD_HASH = hash_password(PASSWORD)
-
-
-@pytest.fixture(autouse=True)
-def clear_rate_limits():
-    for limiter in LIMITERS:
-        limiter.buckets.clear()
-
-
-async def rebuild_schema(create: bool):
-    await create_database(TEST_DB_URL)
-    engine = create_async_engine(TEST_DB_URL, poolclass=NullPool)
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-        if create:
-            await conn.run_sync(Base.metadata.create_all)
-    await engine.dispose()
+PASSWORD = "Parol#2026"
+PASSWORD_HASH = pwd_context.hash(PASSWORD)
+TEST_URL = settings.database_url("mysql+pymysql", settings.TEST_DB_NAME)
 
 
 @pytest.fixture(scope="session")
-def db_schema():
-    asyncio.run(rebuild_schema(create=True))
-    yield
-    asyncio.run(rebuild_schema(create=False))
-
-
-@pytest_asyncio.fixture(scope="function")
-async def db_engine(db_schema):
-    engine = create_async_engine(TEST_DB_URL, poolclass=NullPool)
+def database():
+    server = create_engine(TEST_URL.set(database=""), poolclass=NullPool)
+    with server.begin() as conn:
+        conn.execute(
+            text(
+                f"CREATE DATABASE IF NOT EXISTS `{TEST_URL.database}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+            )
+        )
+    server.dispose()
+    engine = create_engine(TEST_URL, poolclass=NullPool)
+    Base.metadata.drop_all(engine)
+    Base.metadata.create_all(engine)
     yield engine
-    async with engine.begin() as conn:
-        for table in reversed(Base.metadata.sorted_tables):
-            await conn.execute(table.delete())
+    Base.metadata.drop_all(engine)
+    engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def session_maker(database):
+    engine = create_async_engine(settings.database_url(name=settings.TEST_DB_NAME), poolclass=NullPool)
+    yield async_sessionmaker(engine, expire_on_commit=False)
     await engine.dispose()
+    with database.begin() as conn:
+        conn.execute(text("SET FOREIGN_KEY_CHECKS = 0"))
+        for table in Base.metadata.sorted_tables:
+            conn.execute(text(f"TRUNCATE TABLE `{table.name}`"))
+        conn.execute(text("SET FOREIGN_KEY_CHECKS = 1"))
 
 
-@pytest_asyncio.fixture(scope="function")
-async def session_maker(db_engine):
-    return async_sessionmaker(db_engine, expire_on_commit=False)
-
-
-@pytest_asyncio.fixture(scope="function")
+@pytest_asyncio.fixture
 async def db(session_maker):
     async with session_maker() as session:
         yield session
 
 
-@pytest_asyncio.fixture(scope="function")
-async def client(session_maker):
+def make_client(session_maker, ip: str = "127.0.0.1") -> AsyncClient:
     async def override_get_db():
         async with session_maker() as session:
             yield session
 
     app.dependency_overrides[get_db] = override_get_db
+    return AsyncClient(transport=ASGITransport(app=app, client=(ip, 50000)), base_url="http://test")
 
-    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+
+@pytest_asyncio.fixture
+async def client(session_maker):
+    limiter_by_ip_address.reset()
+    async with make_client(session_maker) as ac:
         yield ac
-
     app.dependency_overrides.clear()
 
 
-@pytest_asyncio.fixture(scope="function")
-async def people(db):
-    admin = make_user("Sanjar Rasulov", "admin@aiops.uz", Role.ADMIN, "Boshqaruv")
-    manager = make_user("Malika Rahimova", "manager@aiops.uz", Role.MANAGER, "Moliya")
-    other_manager = make_user("Javlon Ergashev", "manager2@aiops.uz", Role.MANAGER, "Savdo")
-    db.add_all([admin, manager, other_manager])
+async def make_user(db, email: str, name: str | None = None, is_active: bool = True) -> User:
+    user = User(name=name or email.split("@")[0].title(), email=email, password=PASSWORD_HASH, is_active=is_active)
+    db.add(user)
     await db.flush()
-    employee = make_user("Dilshod Karimov", "employee@aiops.uz", Role.EMPLOYEE, "Moliya", manager.id)
-    outsider = make_user("Aziz Tursunov", "outsider@aiops.uz", Role.EMPLOYEE, "Savdo", other_manager.id)
-    db.add_all([employee, outsider])
-    await db.commit()
-    return {
-        "admin": admin,
-        "manager": manager,
-        "other_manager": other_manager,
-        "employee": employee,
-        "outsider": outsider,
-    }
+    return user
 
 
-def make_user(name, email, role, dept, manager_id=None, active=True):
-    return User(
-        name=name,
-        email=email,
+async def make_org(db, name: str) -> Organization:
+    organization = Organization(name=name, slug=name.lower())
+    db.add(organization)
+    await db.flush()
+    return organization
+
+
+async def add_member(db, organization, user, role: Role, manager=None, is_active: bool = True) -> Membership:
+    member = Membership(
+        organization_id=organization.id,
+        user_id=user.id,
         role=role,
-        dept=dept,
-        manager_id=manager_id,
-        active=active,
-        password_hash=PASSWORD_HASH,
+        manager_id=manager.id if manager else None,
+        is_active=is_active,
     )
+    db.add(member)
+    await db.flush()
+    return member
 
 
-async def make_task(db, assignee, creator, status=TaskStatus.TODO, due_in=3, title="Oylik hisobot"):
-    task = Task(
-        title=title,
-        assignee_id=assignee.id,
-        creator_id=creator.id,
-        status=status,
-        priority=Priority.MEDIUM,
-        due=date.today() + timedelta(days=due_in),
-    )
-    db.add(task)
+async def tokens(client, email: str, password: str = PASSWORD) -> dict:
+    response = await client.post("/api/v1/auth/login", data={"username": email, "password": password})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def login(client, email: str, password: str = PASSWORD) -> dict:
+    return {"Authorization": f"Bearer {(await tokens(client, email, password))['access_token']}"}
+
+
+@pytest_asyncio.fixture
+async def company(db):
+    alfa = await make_org(db, "Alfa")
+    beta = await make_org(db, "Beta")
+    admin = await make_user(db, "admin@alfa.uz", "Ali Admin")
+    manager = await make_user(db, "manager@alfa.uz", "Malika Rahbar")
+    employee = await make_user(db, "employee@alfa.uz", "Elyor Xodim")
+    other = await make_user(db, "other@alfa.uz", "Olim Boshqa")
+    admin_b = await make_user(db, "admin@beta.uz", "Bobur Admin")
+    employee_b = await make_user(db, "employee@beta.uz", "Barno Xodim")
+    await add_member(db, alfa, admin, Role.admin)
+    await add_member(db, alfa, manager, Role.manager)
+    await add_member(db, alfa, employee, Role.employee, manager=manager)
+    await add_member(db, alfa, other, Role.employee)
+    await add_member(db, beta, admin_b, Role.admin)
+    await add_member(db, beta, employee_b, Role.employee)
     await db.commit()
-    return task
-
-
-async def auth(client: AsyncClient, user: User) -> dict:
-    resp = await client.post("/auth/login", data={"username": user.email, "password": PASSWORD})
-    assert resp.status_code == 200, resp.text
-    return {"Authorization": f"Bearer {resp.json()['access_token']}"}
+    return SimpleNamespace(
+        alfa=alfa.id,
+        beta=beta.id,
+        admin=admin.id,
+        manager=manager.id,
+        employee=employee.id,
+        other=other.id,
+        admin_b=admin_b.id,
+        employee_b=employee_b.id,
+    )

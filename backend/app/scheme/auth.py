@@ -1,29 +1,42 @@
-import re
+from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+from pydantic import ConfigDict, Field, model_validator
 
-from app.scheme.base import Schema
-from app.scheme.users import UserResponse
+from app.model.memberships import Role
+from app.scheme.base import Email, Name, Response, Schema, StrongPassword
+
+Locale = Literal["uz", "ru", "en"]
 
 
-class TokenResponse(BaseModel):
+class Register(Schema):
+    name: Name
+    email: Email
+    password: StrongPassword
+    organization_name: str = Field(min_length=2, max_length=120)
+
+
+class RefreshToken(Schema):
+    refresh_token: str = Field(min_length=10, max_length=2048)
+
+
+class TokenResponse(Response):
     access_token: str
+    refresh_token: str
     token_type: str = "bearer"
-    user: UserResponse
+    expires_in: int
+
+
+class SwitchOrganization(Schema):
+    organization_id: int
 
 
 class ForgotPassword(Schema):
-    email: EmailStr = Field(max_length=254)
-    locale: Literal["uz", "ru", "en"] = "uz"
-
-    @field_validator("email")
-    @classmethod
-    def lower_email(cls, value: str) -> str:
-        return value.lower()
+    email: Email
+    locale: Locale = "uz"
 
 
-class ForgotPasswordResponse(Schema):
+class ForgotPasswordResponse(Response):
     msg: str
     reset_token: str | None = None
 
@@ -31,19 +44,43 @@ class ForgotPasswordResponse(Schema):
 class ResetPassword(Schema):
     model_config = ConfigDict(str_strip_whitespace=False)
 
-    token: str = Field(min_length=10, max_length=2048)
-    password: str = Field(min_length=8, max_length=128)
+    token: str = Field(min_length=10, max_length=256)
+    password: StrongPassword
     confirm: str
-
-    @field_validator("password")
-    @classmethod
-    def strong_password(cls, value: str) -> str:
-        if not all(re.search(pattern, value) for pattern in ("[a-z]", "[A-Z]", r"\d")):
-            raise ValueError("passwordWeak")
-        return value
 
     @model_validator(mode="after")
     def passwords_match(self):
         if self.password != self.confirm:
             raise ValueError("passwordMismatch")
         return self
+
+
+class UserShort(Response):
+    id: int
+    name: str
+    email: str
+
+
+class MyOrganization(Response):
+    id: int
+    name: str
+    slug: str
+    role: Role
+
+
+class MeResponse(Response):
+    user: UserShort
+    organization: MyOrganization | None
+    organizations: list[MyOrganization]
+
+
+class SessionResponse(Response):
+    id: int
+    ip: str
+    device_type: str
+    os: str
+    browser: str
+    created_at: datetime
+    last_used_at: datetime
+    expires_at: datetime
+    current: bool = False

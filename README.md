@@ -1,6 +1,6 @@
 # CRM
 
-Korxona rahbari va xodimlari uchun AI biznes operatsion platformasi: rolga qarab ishlaydigan boshqaruv paneli, vazifalar, tasdiqlash jarayoni, jamoa va bildirishnomalar.
+Korxona rahbari va xodimlari uchun AI biznes operatsion platformasi: bir nechta korxona (multi-tenant), rolga qarab ishlaydigan boshqaruv paneli, vazifalar, tasdiqlash jarayoni va jamoa.
 
 | Papka | Nima | Texnologiya |
 | --- | --- | --- |
@@ -24,14 +24,15 @@ MySQL, Redis, Mailpit va API birga ko'tariladi, migratsiya va demo ma'lumotlar a
 
 ### 2-yo'l: Docker'siz (Windows)
 
-1. MySQL ishlab turgan bo'lsin. `backend\.env` faylini yarating (repoga kirmaydi) va MySQL login'ini yozing:
+1. MySQL ishlab turgan bo'lsin. `backend\.env.example` dan `backend\.env` yarating (repoga kirmaydi) va kamida quyidagilarni yozing:
 
    ```
    DB_USERNAME=root
    DB_PASS=sizning_parolingiz
+   SECRET_KEY=kamida_32_belgili_tasodifiy_kalit
    ```
 
-   `erpcrm` bazasini qo'lda yaratish shart emas: `alembic upgrade head` uni o'zi yaratadi (testlar `erpcrm_test` ni ham).
+   `aiops` bazasini qo'lda yaratish shart emas: `alembic upgrade head` uni o'zi yaratadi (testlar `aiops_test` ni ham).
 
 2. Backend (birinchi marta):
 
@@ -52,7 +53,8 @@ MySQL, Redis, Mailpit va API birga ko'tariladi, migratsiya va demo ma'lumotlar a
    uvicorn app.main:app --reload
    ```
 
-   Server albatta `backend` papkasidan ishga tushiriladi: `.env.development` va `alembic.ini` shu yerdan o'qiladi. Redis va SMTP shart emas: limit xotirada ishlaydi, parol tiklash havolasi formaning o'zida ko'rsatiladi.
+   Server `backend` papkasidan ishga tushiriladi: `.env` va `alembic.ini` shu yerdan o'qiladi. Redis va SMTP shart emas: limit xotirada ishlaydi, parol tiklash va taklif tokeni development rejimida javobning o'zida qaytadi.
+   Barcha endpointlar `/api/v1/` ostida, shartnoma: [docs/API.md](./docs/API.md).
 
 ### Frontend
 
@@ -80,10 +82,12 @@ npm run dev
 | Rahbar | `manager@aiops.uz` | `Manager#2026` |
 | Xodim | `employee@aiops.uz` | `Employee#2026` |
 
-Demo ma'lumotlarni backend seed'i yaratadi va u production'da ishlamaydi.
+Ikkinchi korxona (tenantlar ajralganini tekshirish uchun): `admin@beta.uz` / `Admin#2026`. Demo ma'lumotlarni backend seed'i yaratadi.
 
 ## Hujjatlar
 
 - [Backend](./backend/README.md): tuzilma, API, muhitlar, migratsiyalar, testlar.
 - [Frontend](./ai-ops-platform/README.md): tuzilma, rollar, skriptlar, E2E testlar.
+- [API shartnomasi](./docs/API.md): frontend va mobil jamoa uchun endpointlar, tokenlar, xato kodlari.
 - [1-ish hisoboti](./docs/1-ish.md): qilingan ishlar tartib bilan.
+- [2-ish hisoboti](./docs/2-ish.md): review tuzatishlari, autentifikatsiya va korxonalar (multi-tenant).
