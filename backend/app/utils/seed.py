@@ -1,140 +1,105 @@
 import asyncio
-import sys
-from datetime import UTC, datetime, timedelta
+from datetime import date, timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 
-from app.database.Base import Base
 from app.database.connection import SessionLocal, engine
-from app.model.notifications import NotificationKey
+from app.model.branches import Branch
+from app.model.departments import Department
+from app.model.memberships import Membership, Role
+from app.model.organizations import Organization
 from app.model.tasks import Priority, Task, TaskStatus
-from app.model.users import Role, User
-from app.utils.config import Environment, settings
-from app.utils.notifications import notify
+from app.model.users import User
 from app.utils.security import hash_password
 
-DEMO_PASSWORDS = {
-    "admin@aiops.uz": "Admin#2026",
-    "manager@aiops.uz": "Manager#2026",
-    "employee@aiops.uz": "Employee#2026",
-}
-
-PEOPLE = [
-    ("admin", "Sanjar Rasulov", "admin@aiops.uz", Role.ADMIN, "Boshqaruv", None, True),
-    ("manager", "Malika Rahimova", "manager@aiops.uz", Role.MANAGER, "Moliya", None, True),
-    ("employee", "Dilshod Karimov", "employee@aiops.uz", Role.EMPLOYEE, "Moliya", "manager", True),
-    ("admin2", "Gulnora Ismoilova", None, Role.ADMIN, "Boshqaruv", None, True),
-    ("manager2", "Javlon Ergashev", None, Role.MANAGER, "Savdo", None, True),
-    ("e1", "Nodira Yusupova", None, Role.EMPLOYEE, "Moliya", "manager", True),
-    ("e2", "Bobur Aliyev", None, Role.EMPLOYEE, "Moliya", "manager", True),
-    ("e3", "Zilola Qodirova", None, Role.EMPLOYEE, "Moliya", "manager", True),
-    ("e4", "Aziz Tursunov", None, Role.EMPLOYEE, "Savdo", "manager2", True),
-    ("e5", "Madina Sodiqova", None, Role.EMPLOYEE, "Savdo", "manager2", True),
-    ("e6", "Sherzod Nazarov", None, Role.EMPLOYEE, "Savdo", "manager2", True),
-    ("e7", "Kamola Hasanova", None, Role.EMPLOYEE, "Marketing", None, True),
-    ("e8", "Rustam Ortiqov", None, Role.EMPLOYEE, "IT", None, False),
+COMPANIES = [
+    {
+        "name": "AI Ops",
+        "slug": "ai-ops",
+        "branch": "Bosh ofis",
+        "people": [
+            ("Aziza Karimova", "admin@aiops.uz", "Admin#2026", Role.admin, "Boshqaruv", None),
+            ("Jasur Toshmatov", "manager@aiops.uz", "Manager#2026", Role.manager, "Savdo", None),
+            ("Dilnoza Rahimova", "employee@aiops.uz", "Employee#2026", Role.employee, "Savdo", "manager@aiops.uz"),
+            ("Bekzod Aliyev", "bekzod@aiops.uz", "Employee#2026", Role.employee, "Savdo", "manager@aiops.uz"),
+        ],
+        "tasks": [
+            ("Mijozlar bazasini yangilash", "employee@aiops.uz", TaskStatus.in_progress, Priority.high, 2),
+            ("Oylik savdo hisoboti", "employee@aiops.uz", TaskStatus.review, Priority.medium, 1),
+            ("Yangi narxlar ro'yxati", "bekzod@aiops.uz", TaskStatus.todo, Priority.low, 7),
+        ],
+    },
+    {
+        "name": "Beta Savdo",
+        "slug": "beta-savdo",
+        "branch": "Chilonzor",
+        "people": [
+            ("Bobur Qodirov", "admin@beta.uz", "Admin#2026", Role.admin, "Boshqaruv", None),
+            ("Barno Yusupova", "employee@beta.uz", "Employee#2026", Role.employee, "Ombor", None),
+        ],
+        "tasks": [("Ombor qoldig'ini sanash", "employee@beta.uz", TaskStatus.todo, Priority.medium, 3)],
+    },
 ]
 
-S = TaskStatus
-P = Priority
-TASKS = [
-    (
-        "Oylik moliyaviy hisobotni tayyorlash",
-        "Oktyabr oyi daromad va xarajatlar jadvali.",
-        "employee",
-        "manager",
-        S.IN_PROGRESS,
-        P.HIGH,
-        3,
-    ),
-    (
-        "Yetkazib beruvchilar shartnomalarini tekshirish",
-        "Muddati tugayotgan 4 ta shartnoma.",
-        "employee",
-        "manager",
-        S.TODO,
-        P.MEDIUM,
-        7,
-    ),
-    ("Byudjet rejasini yangilash", "", "employee", "manager", S.REVIEW, P.HIGH, -1),
-    ("Hisob-fakturalarni solishtirish", "Bank ko'chirmasi bilan.", "e1", "manager", S.TODO, P.MEDIUM, 5),
-    ("Soliq deklaratsiyasi qoralamasi", "", "e1", "manager", S.REVIEW, P.HIGH, 1),
-    ("Xarajatlar kategoriyalarini tartiblash", "", "e2", "manager", S.DONE, P.LOW, -4),
-    ("Debitorlik qarzlari ro'yxati", "Muddati o'tganlar birinchi.", "e2", "manager", S.IN_PROGRESS, P.HIGH, -2),
-    ("Kassa hisobotini yopish", "", "e3", "manager", S.TODO, P.LOW, 9),
-    ("Yangi mijozlar bazasini yuritish", "CRM'ga 30 ta yozuv.", "e4", "manager2", S.IN_PROGRESS, P.MEDIUM, 4),
-    ("Savdo prognozi (Q1)", "", "e5", "manager2", S.REVIEW, P.HIGH, 2),
-    ("Narxlar ro'yxatini yangilash", "", "e6", "manager2", S.TODO, P.MEDIUM, 6),
-    ("Veb-sayt matnlarini tekshirish", "", "e7", "admin", S.TODO, P.LOW, 12),
-    ("Xodimlar ma'lumotnomasini yangilash", "", "manager", "admin", S.IN_PROGRESS, P.MEDIUM, 5),
-]
 
-TASK_NOTIFICATION = {
-    S.TODO: NotificationKey.TASK_ASSIGNED,
-    S.IN_PROGRESS: NotificationKey.TASK_ASSIGNED,
-    S.REVIEW: NotificationKey.APPROVAL_WAITING,
-    S.DONE: NotificationKey.APPROVED,
-}
+async def seed_company(db, company: dict) -> None:
+    if await db.scalar(select(Organization.id).where(Organization.slug == company["slug"])):
+        print(f"{company['name']}: allaqachon bor")
+        return
+    organization = Organization(name=company["name"], slug=company["slug"])
+    db.add(organization)
+    await db.flush()
+    branch = Branch(organization_id=organization.id, name=company["branch"])
+    db.add(branch)
+    await db.flush()
 
-
-def make_email(name: str) -> str:
-    return ".".join("".join(ch for ch in name.lower() if ch.isalpha() or ch == " ").split()) + "@aiops.uz"
-
-
-async def clear(db) -> None:
-    for table in reversed(Base.metadata.sorted_tables):
-        await db.execute(table.delete())
-    await db.commit()
-
-
-async def seed(reset: bool = False) -> None:
-    if settings.ENVIRONMENT is Environment.PRODUCTION:
-        raise SystemExit("Demo seed is disabled in production")
-
-    async with SessionLocal() as db:
-        if reset:
-            await clear(db)
-        elif await db.scalar(select(func.count()).select_from(User)):
-            print("Users already exist, seed skipped")
-            return
-
-        users: dict[str, User] = {}
-        for code, name, email, role, dept, _, active in PEOPLE:
-            email = email or make_email(name)
-            password = DEMO_PASSWORDS.get(email)
-            users[code] = User(
-                name=name,
-                email=email,
+    users: dict[str, User] = {}
+    departments: dict[str, Department] = {}
+    for name, email, password, role, dept, manager in company["people"]:
+        user = await db.scalar(select(User).where(User.email == email))
+        if not user:
+            user = User(name=name, email=email, password=await hash_password(password))
+            db.add(user)
+            await db.flush()
+        if dept not in departments:
+            departments[dept] = Department(organization_id=organization.id, branch_id=branch.id, name=dept)
+            db.add(departments[dept])
+            await db.flush()
+        users[email] = user
+        db.add(
+            Membership(
+                organization_id=organization.id,
+                user_id=user.id,
                 role=role,
-                dept=dept,
-                active=active,
-                password_hash=hash_password(password) if password else None,
+                branch_id=branch.id,
+                department_id=departments[dept].id,
+                manager_id=users[manager].id if manager else None,
             )
-        db.add_all(users.values())
-        await db.flush()
-        for code, *_, manager, _ in PEOPLE:
-            users[code].manager_id = users[manager].id if manager else None
+        )
 
-        today = datetime.now(UTC).date()
-        for title, description, assignee, creator, status, priority, due in TASKS:
-            task = Task(
+    creator = users[company["people"][0][1]].id
+    for title, email, status, priority, days in company["tasks"]:
+        db.add(
+            Task(
+                organization_id=organization.id,
                 title=title,
-                description=description,
-                assignee_id=users[assignee].id,
-                creator_id=users[creator].id,
+                assignee_id=users[email].id,
+                creator_id=creator,
                 status=status,
                 priority=priority,
-                due=today + timedelta(days=due),
+                due=date.today() + timedelta(days=days),
             )
-            db.add(task)
-            await db.flush()
-            recipients = [users[creator].id] if status is S.REVIEW else [users[assignee].id]
-            notify(db, None, recipients, TASK_NOTIFICATION[status], task, title=title, name=users[assignee].name)
+        )
+    await db.commit()
+    print(f"{company['name']}: {len(users)} ta foydalanuvchi va {len(company['tasks'])} ta vazifa qo'shildi")
 
-        await db.commit()
-        print(f"Seeded {len(PEOPLE)} users and {len(TASKS)} tasks")
+
+async def main() -> None:
+    async with SessionLocal() as db:
+        for company in COMPANIES:
+            await seed_company(db, company)
     await engine.dispose()
 
 
 if __name__ == "__main__":
-    asyncio.run(seed(reset="--reset" in sys.argv))
+    asyncio.run(main())

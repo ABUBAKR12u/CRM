@@ -1,113 +1,92 @@
 # AI Ops Platform — backend
 
-`ai-ops-platform` frontendi uchun backend: FastAPI, SQLAlchemy (async), MySQL. Frontenddagi mock (`src/lib/data/service.ts`, `src/lib/mock/users.ts`) qoidalari shu yerda serverda bajariladi: rollar, vazifa holatlari, kim nimani ko'radi va boshqaradi, login limiti va parol tiklash.
+FastAPI, SQLAlchemy (async) va MySQL asosidagi API. Frontend (`ai-ops-platform`, Next.js) shu API'ga ulanadi.
+Tuzilishi va kod yozish uslubi o'quv markaz ERP loyihasidagidek: `app/database`, `app/model`, `app/scheme`, `app/routers`, `app/utils`.
 
-## Tuzilma
+Barcha endpointlar `/api/v1/` ostida. To'liq shartnoma (frontend va mobil jamoa uchun): [docs/API.md](../docs/API.md).
+Interaktiv hujjat: <http://127.0.0.1:8000/docs>.
 
-| Papka / fayl | Vazifasi |
-| --- | --- |
-| `app/main.py` | FastAPI ilovasi, CORS va routerlarni ulash |
-| `app/database/connection.py` | Async engine, `SessionLocal`, `get_db` |
-| `app/database/Base.py` | `Base`, `MyDb` dependency, `str_enum`, `utcnow` |
-| `app/model/` | `users.py` (`User`, `Role`), `tasks.py` (`Task`, `TaskStatus`, `Priority`), `notifications.py` |
-| `app/scheme/` | Pydantic sxemalari; JSON maydonlari camelCase (`managerId`, `assigneeName`) |
-| `app/routers/` | `auth`, `users`, `tasks`, `team`, `dashboard`, `notifications`, `health` |
-| `app/utils/config.py` | Muhit sozlamalari (`settings`) |
-| `app/utils/security.py` | Parol (argon2), JWT, `get_current_user`, `require_role` |
-| `app/utils/permissions.py` | Vazifa ko'rinishi, tayinlash va holat o'tishlari qoidalari |
-| `app/utils/checker.py` | Topilmasa yoki ruxsat yo'q bo'lsa xato beradigan tekshiruvlar |
-| `app/utils/rate_limiting.py` | Login, parol tiklash limitlari (Redis yoki xotira) |
-| `app/utils/notifications.py` | Bildirishnoma yaratish va muddat eslatmalari |
-| `app/utils/email.py` | SMTP orqali parol tiklash xati (uz, ru, en) |
-| `app/utils/seed.py` | Frontend mock'idagi demo ma'lumotlar: 13 xodim, 13 vazifa (production'da ishlamaydi) |
+## Ishga tushirish
 
-Yangi bo'lim qo'shilganda bir xil nomdagi uchta fayl yaratiladi: `app/model/<nom>.py`, `app/scheme/<nom>.py`, `app/routers/<nom>.py`. Router `app/main.py` da ulanadi, model `alembic/env.py` dagi `from app.model import ...` qatoriga qo'shiladi.
+### Docker bilan
 
-## Ishga tushirish (Docker)
+```bash
+cd backend
+docker compose up --build
+```
 
-1. `backend` papkasida `docker compose up --build` buyrug'ini bajaring.
-2. MySQL, Redis, Mailpit va API ko'tariladi. API migratsiyalarni bajaradi, demo ma'lumotlarni yaratadi va `--reload` bilan ishlaydi.
-   Yuborilgan xatlar (parol tiklash): <http://localhost:8025>.
-3. Brauzerda <http://localhost:8000/docs> manzilini oching. `Authorize` tugmasida demo email va parol bilan kirish mumkin.
+MySQL, Redis, Mailpit va API birga ko'tariladi; migratsiya va demo ma'lumotlar avtomatik. API: <http://localhost:8000/docs>, yuborilgan xatlar: <http://localhost:8025>.
 
-## Ishga tushirish (Docker'siz)
+### Docker'siz (Windows)
 
-1. Kutubxonalarni o'rnating: `pip install -r requirements-dev.txt`.
-2. `.env` faylida MySQL login'ini yozing (`DB_USERNAME`, `DB_PASS`). Bazalar (`erpcrm`, testlar uchun `erpcrm_test`) birinchi migratsiyada o'zi yaratiladi.
-3. Migratsiyalar: `python -m alembic upgrade head`.
-4. Demo ma'lumotlar: `python -m app.utils.seed` (bazani tozalab qayta yaratish: `--reset`).
+Barcha buyruqlar `backend` papkasidan.
+
+1. Kutubxonalar: `pip install -r requirements-dev.txt` (Python 3.14).
+2. `.env.example` dan `.env` yarating va `DB_USERNAME`, `DB_PASS`, `SECRET_KEY` ni to'ldiring. Bazani qo'lda yaratish shart emas.
+3. Migratsiya: `python -m alembic upgrade head`.
+4. Demo ma'lumotlar (ixtiyoriy): `python -m app.utils.seed`.
 5. Server: `python -m uvicorn app.main:app --reload`.
 
-## Demo hisoblar
+Demo hisoblar (frontenddagi bilan bir xil):
 
-| Rol | Email | Parol |
+| Korxona | Email | Parol | Rol |
+| --- | --- | --- | --- |
+| AI Ops | `admin@aiops.uz` | `Admin#2026` | admin |
+| AI Ops | `manager@aiops.uz` | `Manager#2026` | manager |
+| AI Ops | `employee@aiops.uz` | `Employee#2026` | employee |
+| Beta Savdo | `admin@beta.uz` | `Admin#2026` | admin |
+
+## Muhit o'zgaruvchilari (`.env`)
+
+| Nomi | Standart | Vazifasi |
 | --- | --- | --- |
-| Admin | `admin@aiops.uz` | `Admin#2026` |
-| Rahbar | `manager@aiops.uz` | `Manager#2026` |
-| Xodim | `employee@aiops.uz` | `Employee#2026` |
+| `ENVIRONMENT` | `development` | `production` da xavfsizlik tekshiruvlari yoqiladi |
+| `DEBUG`, `DOCS_ENABLED` | `false`, `true` | Xato tafsilotlari va `/docs` |
+| `DB_USERNAME`, `DB_PASS`, `DB_HOST`, `DB_PORT`, `DB_NAME` | `root`, bo'sh, `127.0.0.1`, `3306`, `aiops` | MySQL |
+| `TEST_DB_NAME` | `aiops_test` | Testlar bazasi |
+| `SECRET_KEY` | majburiy | JWT imzosi, kamida 32 belgi: `python -c "import secrets; print(secrets.token_urlsafe(48))"` |
+| `ALGORITHM` | `HS256` | `HS256`, `HS384` yoki `HS512` |
+| `ACCESS_TOKEN_MINUTES`, `REFRESH_TOKEN_DAYS` | `15`, `7` | Token muddatlari |
+| `RESET_TOKEN_MINUTES`, `INVITE_DAYS` | `30`, `7` | Parol tiklash va taklif muddati |
+| `CORS_ORIGINS`, `ALLOWED_HOSTS` | localhost:3000, `["*"]` | JSON ro'yxat; production'da `*` taqiqlangan |
+| `TRUSTED_PROXIES` | `["127.0.0.1"]` | Faqat oldidagi reverse proxy IP'lari |
+| `REDIS_URL` | bo'sh | Production'da majburiy (umumiy limitlar) |
+| `RATE_LIMIT_ENABLED` | `true` | Limitlarni o'chirish (faqat lokal sinov uchun) |
+| `FRONTEND_URL` | `http://localhost:3000` | Xatlardagi havolalar uchun |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_TLS`, `SMTP_FROM` | | Pochta; production'da `SMTP_HOST` majburiy |
 
-Qolgan seed xodimlari va admin yaratgan yangi foydalanuvchilarda parol bo'lmaydi: ular `forgot-password` orqali parol o'rnatadi.
+Redis va SMTP lokal ishda shart emas: limit xotirada ishlaydi, parol tiklash va taklif tokeni javobning o'zida qaytadi (faqat `ENVIRONMENT=development`).
 
-## API
+## Tekshiruvlar
 
-Barcha himoyalangan so'rovlar `Authorization: Bearer <token>` sarlavhasi bilan yuboriladi. Xato bo'lsa javob `{"detail": "<kod>"}` ko'rinishida keladi; kodlar frontenddagi `apiErrors` tarjimalari bilan bir xil (`forbidden`, `notFound`, `emailTaken`, `selfAction`, `hasOpenTasks`, `invalidAssignee`, `invalidManager`, `invalidTransition`, `noteRequired`, `empty`, `invalid`, `blocked`, `invalid_token`, `rate_limited`).
+```bash
+ruff check . && ruff format --check .
+python -m alembic upgrade head && python -m alembic downgrade base && python -m alembic upgrade head && python -m alembic check
+pytest
+```
 
-| API | Kim | Vazifasi |
-| --- | --- | --- |
-| `POST /auth/login` | hamma | Form: `username` (email), `password`. Token va foydalanuvchi qaytadi |
-| `GET /auth/me` | kirgan | Joriy foydalanuvchi |
-| `POST /auth/forgot-password` | hamma | `email`, `locale`. Havola SMTP orqali yuboriladi; javob har doim bir xil; production bo'lmagan muhitda `resetToken` ham qaytadi |
-| `POST /auth/reset-password` | hamma | `token`, `password`, `confirm`; token bir martalik, 15 daqiqa |
-| `GET /users/` | admin | Foydalanuvchilar ro'yxati |
-| `GET /users/managers` | admin | Faol rahbarlar (forma uchun) |
-| `POST /users/` | admin | Foydalanuvchi qo'shish |
-| `PATCH /users/{id}` | admin | Qisman yangilash; o'zini bloklash yoki rolini o'zgartirish taqiqlangan |
-| `DELETE /users/{id}` | admin | Ochiq vazifasi bo'lsa o'chirilmaydi |
-| `GET /tasks/` | kirgan | Ko'rinadigan vazifalar; har birida `can.manage` va `can.advance` |
-| `GET /tasks/assignees` | kirgan | Vazifa tayinlash mumkin bo'lgan odamlar |
-| `POST /tasks/` | admin, rahbar | Vazifa yaratish |
-| `PATCH /tasks/{id}` | admin, rahbar | Maydonlarni yangilash |
-| `PATCH /tasks/{id}/status` | kirgan | Holatni o'zgartirish; tekshiruvdan qaytarishda `note` majburiy |
-| `DELETE /tasks/{id}` | admin, rahbar | Vazifani o'chirish |
-| `GET /team/` | rahbar | Jamoa a'zolari va ularning ochiq, tekshiruvdagi, bajarilgan vazifalari soni |
-| `GET /dashboard/stats` | kirgan | Bosh sahifa ko'rsatkichlari |
-| `GET /notifications/` | kirgan | Oxirgi 30 bildirishnoma va o'qilmaganlar soni |
-| `PATCH /notifications/{id}/read` | kirgan | Bittasini o'qilgan deb belgilash |
-| `POST /notifications/read` | kirgan | Hammasini o'qilgan deb belgilash |
-| `GET /health/live`, `GET /health/ready` | hamma | Server va baza holati |
+Testlar haqiqiy MySQL'da ishlaydi (`TEST_DB_NAME`, standart `aiops_test`; o'zi yaratiladi). GitHub Actions (`../.github/workflows/backend-ci.yml`) shularni bajaradi, keyin Docker image va Docker Compose stekini ko'tarib, login/logout'ni tekshiradi.
 
-Bildirishnomalar hodisalarda yaratiladi: vazifa tayinlanganda (`taskAssigned`), tekshiruvga yuborilganda — yaratuvchi va rahbarga (`approvalWaiting`), tasdiqlanganda (`approved`), qaytarilganda (`taskReturned`), yangi xodim qo'shilganda — adminlarga (`newUser`), rol o'zgarganda (`roleChange`), parol tiklanganda — adminlarga (`passwordReset`). Muddat eslatmalari (`deadlineSoon` — bugun/ertaga, `taskLate` — rahbarga muddati o'tgan) ro'yxat so'ralganda bir marta yaratiladi. Amalni bajargan odamning o'ziga bildirishnoma kelmaydi.
+## Autentifikatsiya va sessiyalar
 
-Vazifa holatlari: xodim `todo → in_progress → review` (va `in_progress → todo`); rahbar yoki admin `review → done` yoki izoh bilan `review → in_progress`. O'ziga tayinlangan vazifani hech kim o'zi tasdiqlay olmaydi.
+- Login: `POST /api/v1/auth/login` (form: `username` = email, `password`). Javobda `access_token` (15 daqiqa) va `refresh_token` (7 kun).
+- Har bir kirish `user_sessions` jadvalida sessiya (IP, qurilma, OT, brauzer). Access token sessiyaga bog'langan va har so'rovda tekshiriladi, shuning uchun **logout darhol kuchga kiradi**: `revoked_at` qo'yilgan sessiyaning tokeni keyingi so'rovdayoq 401 oladi.
+- Refresh token har safar almashadi (rotation). Eski refresh token qayta ishlatilsa, o'g'irlangan deb hisoblanadi va butun sessiya yopiladi (`tokenReused`).
+- `logout-all`, parol tiklash va bloklash barcha sessiyalarni yopadi; parol almashtirish esa joriy sessiyadan boshqasini.
+- Parol tiklash va taklif tokenlari bir martalik, bazada faqat sha256 xeshi saqlanadi.
+- Login'da faqat muvaffaqiyatsiz urinishlar sanaladi: IP bo'yicha 20 ta, hisob bo'yicha 5 ta, 15 daqiqada. `REDIS_URL` berilsa limitlar barcha worker'lar uchun umumiy.
 
-## Muhitlar
+## Korxonalar (multi-tenant)
 
-Muhit `ENVIRONMENT` bilan tanlanadi: `development` (default), `staging`, `production`. Sozlamalar tartibi: tizim env o'zgaruvchilari, keyin `.env` (shaxsiy, repoga kirmaydi), keyin `.env.<ENVIRONMENT>`.
+- `organizations` — korxona. Yaratgan foydalanuvchi uning admini bo'ladi (`POST /auth/register` yoki `POST /organizations/`).
+- `branches`, `departments` — filial va bo'limlar, har biri bitta korxonaga tegishli; nomi korxona ichida unikal.
+- `memberships` — foydalanuvchining korxonadagi a'zoligi: rol (`admin`, `manager`, `employee`), filial, bo'lim, rahbar. Bitta foydalanuvchi bir nechta korxonada turli rollarda bo'la oladi.
+- `invitations` — xodim taklif qilish. Admin email bo'yicha taklif yuboradi, xodim havola orqali parol qo'yib qo'shiladi (mavjud hisob bo'lsa, o'z paroli bilan tasdiqlaydi).
+- **Tenant identifikatsiyasi:** joriy korxona sessiyada saqlanadi (`user_sessions.organization_id`), so'rov sarlavhasi yoki tanasidan olinmaydi. Almashtirish: `POST /auth/switch-organization` (faqat a'zo bo'lgan korxonaga).
+- **Ma'lumot ajratilishi:** har bir korxona ma'lumoti (`tasks`, `branches`, `departments`, `memberships`, `invitations`) `organization_id` bilan saqlanadi va barcha so'rovlar joriy korxona bilan cheklanadi. Boshqa korxona yozuviga murojaat `404` qaytaradi (borligi ham oshkor qilinmaydi). Testlar (`tests/test_structure.py`, `test_tasks.py`, `test_members.py`) buni har bir bo'lim uchun tekshiradi.
 
-| O'zgaruvchi | Default | Izoh |
-| --- | --- | --- |
-| `SECRET_KEY` | — | Majburiy, kamida 32 belgi: `python -c "import secrets; print(secrets.token_urlsafe(48))"` |
-| `ACCESS_TOKEN_MINUTES` | `480` | Sessiya muddati (8 soat) |
-| `RESET_TOKEN_MINUTES` | `15` | Parol tiklash havolasi muddati |
-| `DB_USERNAME`, `DB_PASS`, `DB_NAME` | — | Majburiy |
-| `DB_HOST`, `DB_PORT` | `127.0.0.1`, `3306` | |
-| `DEBUG` | `false` | Production'da `true` bo'lsa ilova ishga tushmaydi |
-| `DOCS_ENABLED` | `true` | `false` bo'lsa `/docs`, `/redoc`, `/openapi.json` yopiladi |
-| `CORS_ORIGINS` | `[]` | JSON ro'yxat: `["https://app.example.uz"]` |
-| `FRONTEND_URL` | `http://localhost:3000` | Xatdagi parol tiklash havolasi uchun |
-| `FORWARDED_ALLOW_IPS` | `["127.0.0.1"]` | `X-Forwarded-For` ga ishoniladigan manzillar (Next.js serveri, proxy); CIDR mumkin |
-| `REDIS_URL` | — | Berilsa login limitlari Redis'da (bir nechta worker/server uchun umumiy); bo'lmasa xotirada |
-| `SMTP_HOST`, `SMTP_PORT` | —, `587` | Production'da `SMTP_HOST` majburiy |
-| `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_TLS`, `SMTP_FROM` | —, —, `true`, `AI Ops <no-reply@aiops.uz>` | |
+## Xavfsizlik sozlamalari
 
-## Migratsiyalar
-
-Model o'zgarganda: `python -m alembic revision --autogenerate -m "add documents table"`. Qo'llash `python -m alembic upgrade head`, orqaga `python -m alembic downgrade -1`, moslikni tekshirish `python -m alembic check`. Production'da migratsiya deploydan oldin alohida bajariladi.
-
-## Testlar
-
-`python -m pytest` — testlar `<DB_NAME>_test` bazasida ishlaydi (Redis va SMTP soxta obyektlar bilan tekshiriladi). Jadvallar bir marta yaratiladi, har testdan keyin tozalanadi. Kod sifati: `ruff check .` va `ruff format --check .`.
-
-## Frontend
-
-`ai-ops-platform` shu API'ga ulangan: `src/lib/data/service.ts` backendni chaqiradi, token Next.js'ning httpOnly cookie'sida saqlanadi. Frontend e2e testlari backendni `erpcrm_e2e` bazasida o'zi ko'taradi (`../ai-ops-platform/README.md`, "E2E testlar").
+- `TRUSTED_PROXIES` — `X-Forwarded-For` faqat shu manzillardan kelsa qabul qilinadi. Boshqa manzildan kelgan sarlavha e'tiborsiz qoldiriladi, shuning uchun uni soxtalashtirib IP limitini chetlab o'tib bo'lmaydi. Uvicorn'ning o'z proxy rejimi o'chirilgan (`--no-proxy-headers`), tekshiruv bitta joyda.
+- `ALLOWED_HOSTS`, `CORS_ORIGINS` — production'da `*` taqiqlangan; `ENVIRONMENT=production` da `DEBUG`, `*`, `REDIS_URL` va `SMTP_HOST` yo'qligi ilovani ishga tushirmaydi.
+- Javob sarlavhalari: `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, API'da `Cache-Control: no-store`, production'da HSTS.

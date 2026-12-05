@@ -1,34 +1,25 @@
-from httpx import AsyncClient
+import pytest
 from sqlalchemy.exc import OperationalError
 
 from app.database.connection import get_db
 from app.main import app
 
-BASE = "/health"
+pytestmark = pytest.mark.asyncio
 
 
-class TestLive:
-    async def test_live(self, client: AsyncClient):
-        resp = await client.get(BASE + "/live")
-        assert resp.status_code == 200
-        assert resp.json() == {"status": "ok"}
+async def test_live_and_ready(client):
+    assert (await client.get("/health/live")).json() == {"status": "ok"}
+    assert (await client.get("/health/ready")).json() == {"status": "ok"}
 
 
-class TestReady:
-    async def test_ready(self, client: AsyncClient):
-        resp = await client.get(BASE + "/ready")
-        assert resp.status_code == 200
-        assert resp.json() == {"status": "ok"}
+async def test_ready_reports_database_failure(client):
+    class BrokenSession:
+        async def execute(self, *args):
+            raise OperationalError("SELECT 1", {}, Exception("down"))
 
-    async def test_database_down(self, client: AsyncClient):
-        class BrokenSession:
-            async def execute(self, *args):
-                raise OperationalError("SELECT 1", {}, Exception("connection refused"))
+    async def broken_db():
+        yield BrokenSession()
 
-        async def broken_db():
-            yield BrokenSession()
-
-        app.dependency_overrides[get_db] = broken_db
-        resp = await client.get(BASE + "/ready")
-        assert resp.status_code == 503
-        assert resp.json() == {"detail": "Database unavailable"}
+    app.dependency_overrides[get_db] = broken_db
+    response = await client.get("/health/ready")
+    assert response.status_code == 503 and response.json() == {"status": "unavailable"}

@@ -2,7 +2,7 @@ name: backend-ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, backend-v2]
     paths: ["backend/**", ".github/workflows/backend-ci.yml"]
   pull_request:
     paths: ["backend/**", ".github/workflows/backend-ci.yml"]
@@ -38,18 +38,18 @@ jobs:
       mysql:
         image: mysql:8.4
         env:
-          MYSQL_ROOT_PASSWORD: erpcrm
+          MYSQL_ROOT_PASSWORD: aiops
         ports: ["3306:3306"]
         options: >-
-          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -perpcrm"
-          --health-interval 5s --health-timeout 3s --health-retries 20
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -paiops"
+          --health-interval 5s --health-timeout 3s --health-retries 30
     env:
-      ENVIRONMENT: development
+      SECRET_KEY: ci-only-secret-0123456789-0123456789
       DB_USERNAME: root
-      DB_PASS: erpcrm
+      DB_PASS: aiops
       DB_HOST: 127.0.0.1
-      DB_PORT: 3306
-      DB_NAME: erpcrm
+      DB_NAME: aiops
+      TEST_DB_NAME: aiops_test
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -65,19 +65,37 @@ jobs:
           alembic upgrade head
       - name: Models and migrations are in sync
         run: alembic check
-      - run: pytest
+      - name: Seed is idempotent
+        run: |
+          python -m app.utils.seed
+          python -m app.utils.seed
+      - run: pytest --junitxml=pytest-report.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pytest-report
+          path: backend/pytest-report.xml
 
   docker:
     needs: [lint, test]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v6
-        with:
-          context: backend
-          target: prod
-          push: false
-          tags: erpcrm-backend:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - name: Build production image
+        run: docker build --target prod -t aiops-backend:ci .
+      - name: Start the stack with Docker Compose
+        run: docker compose up --build --detach --wait --wait-timeout 180
+      - name: Smoke test
+        run: |
+          curl --fail --silent http://127.0.0.1:8000/health/ready
+          TOKEN=$(curl --fail --silent -X POST http://127.0.0.1:8000/api/v1/auth/login \
+            -d 'username=admin@aiops.uz' --data-urlencode 'password=Admin#2026' | jq -r .access_token)
+          curl --fail --silent http://127.0.0.1:8000/api/v1/auth/me -H "Authorization: Bearer $TOKEN" | jq -e '.organization.slug == "ai-ops"'
+          curl --fail --silent -X POST http://127.0.0.1:8000/api/v1/auth/logout -H "Authorization: Bearer $TOKEN"
+          test "$(curl --silent -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/v1/auth/me -H "Authorization: Bearer $TOKEN")" = 401
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs
+      - name: Stop
+        if: always()
+        run: docker compose down --volumes

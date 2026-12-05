@@ -1,39 +1,32 @@
 import logging
 import smtplib
 from email.message import EmailMessage
-from urllib.parse import quote
 
-from app.model.users import User
 from app.utils.config import settings
 
 logger = logging.getLogger(__name__)
 
-RESET_EMAIL = {
-    "uz": (
-        "Parolni tiklash",
-        "Salom, {name}!\n\nParolni tiklash uchun havola:\n{link}\n\n"
-        "Havola {minutes} daqiqa amal qiladi. Agar siz so'ramagan bo'lsangiz, xatni e'tiborsiz qoldiring.",
-    ),
-    "ru": (
-        "Восстановление пароля",
-        "Здравствуйте, {name}!\n\nСсылка для восстановления пароля:\n{link}\n\n"
-        "Ссылка действует {minutes} минут. Если вы не запрашивали восстановление, проигнорируйте письмо.",
-    ),
-    "en": (
-        "Password reset",
-        "Hello, {name}!\n\nUse this link to reset your password:\n{link}\n\n"
-        "The link is valid for {minutes} minutes. If you did not request it, ignore this email.",
-    ),
+RESET_TEXT = {
+    "uz": ("Parolni tiklash", "Parolni tiklash uchun havola ({minutes} daqiqa amal qiladi):\n{link}"),
+    "ru": ("Сброс пароля", "Ссылка для сброса пароля (действует {minutes} минут):\n{link}"),
+    "en": ("Password reset", "Use this link to reset your password (valid for {minutes} minutes):\n{link}"),
+}
+INVITE_TEXT = {
+    "uz": ("Korxonaga taklif", 'Sizni "{organization}" korxonasiga taklif qilishdi. Qo\'shilish uchun:\n{link}'),
+    "ru": ("Приглашение", 'Вас пригласили в компанию "{organization}". Чтобы присоединиться:\n{link}'),
+    "en": ("Invitation", 'You have been invited to "{organization}". To join, open:\n{link}'),
 }
 
 
 def send_email(to: str, subject: str, body: str) -> None:
+    if not settings.SMTP_HOST:
+        logger.info("SMTP sozlanmagan, xat yuborilmadi: %s", subject)
+        return
     message = EmailMessage()
     message["From"] = settings.SMTP_FROM
     message["To"] = to
     message["Subject"] = subject
     message.set_content(body)
-
     try:
         with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=10) as smtp:
             if settings.SMTP_TLS:
@@ -41,12 +34,17 @@ def send_email(to: str, subject: str, body: str) -> None:
             if settings.SMTP_USERNAME and settings.SMTP_PASSWORD:
                 smtp.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD.get_secret_value())
             smtp.send_message(message)
-    except smtplib.SMTPException, OSError:
-        logger.exception("Failed to send email to %s", to)
+    except OSError, smtplib.SMTPException:
+        logger.exception("Xat yuborilmadi: %s", subject)
 
 
-def send_reset_email(user: User, token: str, locale: str) -> None:
-    subject, template = RESET_EMAIL[locale]
-    link = f"{settings.FRONTEND_URL}/{locale}/reset-password?token={quote(token)}"
-    body = template.format(name=user.name, link=link, minutes=settings.RESET_TOKEN_MINUTES)
-    send_email(user.email, subject, body)
+def send_reset_email(email: str, token: str, locale: str) -> None:
+    subject, body = RESET_TEXT.get(locale, RESET_TEXT["uz"])
+    link = f"{settings.FRONTEND_URL}/{locale}/reset-password?token={token}"
+    send_email(email, subject, body.format(minutes=settings.RESET_TOKEN_MINUTES, link=link))
+
+
+def send_invite_email(email: str, token: str, organization: str, locale: str) -> None:
+    subject, body = INVITE_TEXT.get(locale, INVITE_TEXT["uz"])
+    link = f"{settings.FRONTEND_URL}/{locale}/accept-invite?token={token}"
+    send_email(email, subject, body.format(organization=organization, link=link))
