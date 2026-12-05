@@ -68,10 +68,19 @@ class MyOrganization(Response):
     role: Role
 
 
+class MyMembership(Response):
+    branch_id: int | None
+    department_id: int | None
+    dept: str
+    manager_id: int | None
+    manager_name: str | None = None
+
+
 class MeResponse(Response):
     user: UserShort
     organization: MyOrganization | None
     organizations: list[MyOrganization]
+    membership: MyMembership | None = None
 
 
 class SessionResponse(Response):

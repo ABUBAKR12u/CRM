@@ -4,11 +4,13 @@ from fastapi_pagination.ext.sqlalchemy import apaginate
 from sqlalchemy import delete, select, update
 
 from app.database.Base import MyDb
+from app.model.audit_logs import AuditAction
 from app.model.memberships import Membership, Role
 from app.model.tasks import Task, TaskStatus
 from app.model.user_sessions import UserSession
 from app.model.users import User
 from app.scheme.members import MemberResponse, MemberUpdate
+from app.utils.audit import log_audit
 from app.utils.checker import active_admins, check_manager, check_member, check_structure
 from app.utils.security import require_role
 
@@ -87,6 +89,7 @@ async def update_member(user_id: int, member: MemberUpdate, db: MyDb, current_me
     for field, value in data.items():
         setattr(obj, field, value)
     obj.role, obj.is_active, obj.manager_id = role, active, manager_id
+    log_audit(db, organization_id, current_member.user, AuditAction.user_update, obj.name)
     await db.commit()
     await db.refresh(obj)
     return obj
@@ -119,6 +122,7 @@ async def delete_member(user_id: int, db: MyDb, current_member=Depends(require_r
         .where(UserSession.user_id == user_id, UserSession.organization_id == organization_id)
         .values(organization_id=None)
     )
+    log_audit(db, organization_id, current_member.user, AuditAction.user_delete, obj.name)
     await db.delete(obj)
     await db.commit()
     return {"msg": "Member removed successfully"}

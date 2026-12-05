@@ -4,12 +4,14 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request,
 from sqlalchemy import select, update
 
 from app.database.Base import MyDb, utcnow
+from app.model.audit_logs import AuditAction
 from app.model.invitations import Invitation
 from app.model.memberships import Membership, Role
 from app.model.users import User
 from app.scheme.auth import TokenResponse
 from app.scheme.base import is_strong_password
 from app.scheme.invitations import InvitationAccept, InvitationAdd, InvitationPreview, InvitationResponse
+from app.utils.audit import log_audit
 from app.utils.checker import check_manager, check_structure, check_tenant, get_member, normalize_name
 from app.utils.config import settings
 from app.utils.email import send_invite_email
@@ -73,6 +75,7 @@ async def add_invitation(
         expires_at=utcnow() + timedelta(days=settings.INVITE_DAYS),
     )
     db.add(obj)
+    log_audit(db, organization_id, current_member.user, AuditAction.user_create, obj.email)
     await db.commit()
     background.add_task(send_invite_email, obj.email, token, current_member.organization.name, invitation.locale)
     response = InvitationResponse.model_validate(obj)

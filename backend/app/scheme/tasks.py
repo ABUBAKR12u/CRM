@@ -56,3 +56,41 @@ class DashboardStats(Response):
     late: int
     my_tasks: int
     done: int
+    done_week: int
+    sessions: int
+    team_rate: int
+    my_rate: int
+
+
+class AnalyticsTotals(Response):
+    tasks: int
+    done: int
+    open: int
+    late: int
+    rate: int
+
+
+class StatusCount(Response):
+    status: TaskStatus
+    count: int
+
+
+class DepartmentStats(Response):
+    dept: str
+    open: int
+    done: int
+
+
+class PersonStats(Response):
+    id: int
+    name: str
+    open: int
+    done: int
+    late: int
+
+
+class Analytics(Response):
+    totals: AnalyticsTotals
+    by_status: list[StatusCount]
+    by_dept: list[DepartmentStats]
+    by_person: list[PersonStats]

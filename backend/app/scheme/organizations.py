@@ -10,7 +10,8 @@ class OrganizationAdd(Schema):
 
 
 class OrganizationUpdate(OrganizationAdd):
-    pass
+    ai_enabled: bool | None = None
+    email_notifications: bool | None = None
 
 
 class OrganizationResponse(Response):
@@ -18,4 +19,6 @@ class OrganizationResponse(Response):
     name: str
     slug: str
     is_active: bool
+    ai_enabled: bool
+    email_notifications: bool
     created_at: datetime

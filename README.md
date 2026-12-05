@@ -91,3 +91,4 @@ Ikkinchi korxona (tenantlar ajralganini tekshirish uchun): `admin@beta.uz` / `Ad
 - [API shartnomasi](./docs/API.md): frontend va mobil jamoa uchun endpointlar, tokenlar, xato kodlari.
 - [1-ish hisoboti](./docs/1-ish.md): qilingan ishlar tartib bilan.
 - [2-ish hisoboti](./docs/2-ish.md): review tuzatishlari, autentifikatsiya va korxonalar (multi-tenant).
+- [3-ish hisoboti](./docs/3-ish.md): frontendni backendga ulash, hujjatlar, audit, sozlamalar va tahlil API'lari.
