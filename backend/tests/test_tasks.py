@@ -111,8 +111,15 @@ async def test_team_and_dashboard(client, company):
     assert [(row["name"], row["open"], row["review"], row["done"]) for row in team] == [("Elyor Xodim", 1, 1, 0)]
 
     stats = (await client.get(f"{API}/dashboard/stats", headers=manager)).json()
-    assert stats == {"users": 4, "team_tasks": 2, "pending": 1, "late": 1, "my_tasks": 0, "done": 0}
+    empty = {"done": 0, "done_week": 0, "team_rate": 0, "my_rate": 0}
+    assert stats == {"users": 4, "team_tasks": 2, "pending": 1, "late": 1, "my_tasks": 0, "sessions": 3, **empty}
     mine = (await client.get(f"{API}/dashboard/stats", headers=employee)).json()
     assert mine["my_tasks"] == 2 and mine["pending"] == 0
+
+    await client.patch(f"{API}/tasks/{first['id']}/status", json={"status": "done"}, headers=manager)
+    stats = (await client.get(f"{API}/dashboard/stats", headers=manager)).json()
+    assert stats["team_tasks"] == 1 and stats["late"] == 0 and stats["team_rate"] == 50
+    mine = (await client.get(f"{API}/dashboard/stats", headers=employee)).json()
+    assert (mine["my_tasks"], mine["done"], mine["done_week"], mine["my_rate"]) == (1, 1, 1, 50)
     beta = (await client.get(f"{API}/dashboard/stats", headers=await login(client, "admin@beta.uz"))).json()
-    assert beta == {"users": 2, "team_tasks": 0, "pending": 0, "late": 0, "my_tasks": 0, "done": 0}
+    assert beta == {"users": 2, "team_tasks": 0, "pending": 0, "late": 0, "my_tasks": 0, "sessions": 1, **empty}

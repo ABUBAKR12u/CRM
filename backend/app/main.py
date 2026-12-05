@@ -8,10 +8,12 @@ from slowapi.errors import RateLimitExceeded
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from app.database.connection import engine
+from app.routers.audit import router as audit_router
 from app.routers.auth import router as auth_router
 from app.routers.branches import router as branches_router
 from app.routers.dashboard import router as dashboard_router
 from app.routers.departments import router as departments_router
+from app.routers.documents import router as documents_router
 from app.routers.health import router as health_router
 from app.routers.invitations import router as invitations_router
 from app.routers.members import router as members_router
@@ -55,6 +57,8 @@ api.include_router(invitations_router)
 api.include_router(tasks_router)
 api.include_router(team_router)
 api.include_router(dashboard_router)
+api.include_router(documents_router)
+api.include_router(audit_router)
 app.include_router(api)
 app.include_router(health_router)
 

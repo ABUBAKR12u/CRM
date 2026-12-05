@@ -86,3 +86,23 @@ async def test_delete_member(client, company):
     assert (await client.get(f"{API}/tasks/", headers=employee)).status_code == 403
     me = (await client.get(f"{API}/auth/me", headers=employee)).json()
     assert me["organization"] is None
+
+
+async def test_me_contains_membership_details(client, company):
+    admin = await login(client, "admin@alfa.uz")
+    employee = await login(client, "employee@alfa.uz")
+    department_id = (await client.post(f"{API}/departments/", json={"name": "Savdo"}, headers=admin)).json()["id"]
+    await client.patch(f"{API}/members/{company.employee}", json={"department_id": department_id}, headers=admin)
+
+    me = (await client.get(f"{API}/auth/me", headers=employee)).json()
+    assert me["organization"]["role"] == "employee"
+    assert me["membership"] == {
+        "branch_id": None,
+        "department_id": department_id,
+        "dept": "Savdo",
+        "manager_id": company.manager,
+        "manager_name": "Malika Rahbar",
+    }
+    await client.patch(f"{API}/members/{company.employee}", json={"is_active": False}, headers=admin)
+    blocked = (await client.get(f"{API}/auth/me", headers=employee)).json()
+    assert blocked["organization"] is None and blocked["membership"] is None

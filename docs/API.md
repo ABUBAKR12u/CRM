@@ -95,7 +95,8 @@ Parol tiklash havolasi: `{FRONTEND_URL}/{locale}/reset-password?token=...`. Deve
 {
   "user": { "id": 1, "name": "Aziza Karimova", "email": "admin@aiops.uz" },
   "organization": { "id": 1, "name": "AI Ops", "slug": "ai-ops", "role": "admin" },  // null: korxona yo'q
-  "organizations": [{ "id": 1, "name": "AI Ops", "slug": "ai-ops", "role": "admin" }]
+  "organizations": [{ "id": 1, "name": "AI Ops", "slug": "ai-ops", "role": "admin" }],
+  "membership": { "branch_id": 1, "department_id": 2, "dept": "Savdo", "manager_id": 2, "manager_name": "Jasur Toshmatov" }  // null: korxona yo'q
 }
 // Session
 { "id": 7, "ip": "203.0.113.9", "device_type": "telefon", "os": "iOS", "browser": "Safari",
@@ -109,7 +110,7 @@ Parol tiklash havolasi: `{FRONTEND_URL}/{locale}/reset-password?token=...`. Deve
 | GET `/organizations/` | kirgan | - | `[{id, name, slug, role}]` mening korxonalarim |
 | POST `/organizations/` | kirgan | `{name}` | 201 `{id, name, slug, is_active, created_at}`; yaratuvchi admin |
 | GET `/organizations/current` | a'zo | - | joriy korxona |
-| PUT `/organizations/current` | admin | `{name}` | joriy korxona |
+| PUT `/organizations/current` | admin | `{name, ai_enabled?, email_notifications?}` | joriy korxona (`ai_enabled`, `email_notifications` bilan) |
 | GET `/branches/?name=` | a'zo | - | `[{id, name, address, is_active, created_at}]` |
 | POST `/branches/` | admin | `{name, address?}` | 201 filial |
 | GET `/branches/{id}` | a'zo | - | filial |
@@ -141,7 +142,7 @@ Parol tiklash havolasi: `{FRONTEND_URL}/{locale}/reset-password?token=...`. Deve
   "branch_id": 1, "department_id": 2, "dept": "Savdo", "manager_id": 2, "is_active": true, "created_at": "..." }
 ```
 
-Taklif havolasi: `{FRONTEND_URL}/{locale}/accept-invite?token=...` — **frontendda bu sahifa hali yo'q**, qo'shish kerak: `preview` ni chaqiradi; `user_exists=false` bo'lsa ism + yangi parol, `true` bo'lsa mavjud parol so'raydi va `accept` ga yuboradi. Development rejimida token `POST /invitations/` javobida ham qaytadi.
+Taklif havolasi: `{FRONTEND_URL}/{locale}/accept-invite?token=...`. Frontend sahifasi `preview` ni chaqiradi; `user_exists=false` bo'lsa ism va yangi parol, `true` bo'lsa mavjud parolni so'raydi va `accept` ga yuboradi. Development rejimida token `POST /invitations/` javobida ham qaytadi.
 
 ### Vazifalar, jamoa, panel
 
@@ -155,13 +156,44 @@ Taklif havolasi: `{FRONTEND_URL}/{locale}/accept-invite?token=...` — **fronten
 | PATCH `/tasks/{id}/status` | rolga qarab | `{status, note?}` | `Task` |
 | DELETE `/tasks/{id}` | tekshiruvchi | - | `{msg}` |
 | GET `/team/` | manager | - | `[Member + {open, review, done}]` |
-| GET `/dashboard/stats` | a'zo | - | `{users, team_tasks, pending, late, my_tasks, done}` |
+| GET `/dashboard/stats` | a'zo | - | `DashboardStats` |
+| GET `/dashboard/analytics` | admin, manager | - | `Analytics` butun korxona bo'yicha |
 
 ```jsonc
 // Task
 { "id": 1, "title": "Oylik savdo hisoboti", "description": "", "assignee_id": 3, "assignee_name": "Dilnoza Rahimova",
   "creator_id": 1, "creator_name": "Aziza Karimova", "status": "review", "priority": "medium", "due": "2026-12-06",
   "note": null, "created_at": "...", "updated_at": "...", "can": { "manage": true, "advance": ["done", "in_progress"] } }
+// DashboardStats: sessions = korxonadagi faol sessiyalar, *_rate = bajarilganlar foizi (0-100)
+{ "users": 4, "team_tasks": 2, "pending": 1, "late": 1, "my_tasks": 0, "done": 0, "done_week": 0,
+  "sessions": 3, "team_rate": 50, "my_rate": 0 }
+// Analytics
+{ "totals": { "tasks": 4, "done": 1, "open": 3, "late": 1, "rate": 25 },
+  "by_status": [{ "status": "todo", "count": 2 }],
+  "by_dept": [{ "dept": "Savdo", "open": 3, "done": 1 }],
+  "by_person": [{ "id": 3, "name": "Dilnoza Rahimova", "open": 2, "done": 1, "late": 1 }] }
+```
+
+### Hujjatlar va audit
+
+| Metod va yo'l | Kim | Tana | Javob |
+| --- | --- | --- | --- |
+| GET `/documents/?category=&page=&size=` | a'zo | - | `Page[Document]` oxirgi o'zgarganlar birinchi |
+| GET `/documents/{id}` | ko'ra oladigan | - | `Document` |
+| POST `/documents/` | a'zo | `{title, category, description?, shared?}` | 201 `Document` |
+| DELETE `/documents/{id}` | admin yoki egasi | - | `{msg}` |
+| GET `/audit/?action=&page=&size=` | admin | - | `Page[Audit]` yangilari birinchi |
+
+Ko'rinish: admin hammasini ko'radi; boshqalar umumiy (`shared=true`) va o'z hujjatlarini; rahbar qo'shimcha ravishda o'z jamoasi hujjatlarini. `category`: `contract`, `report`, `policy`, `other`.
+
+Audit amallari: `user_create` (taklif), `user_update`, `user_delete`, `task_create`, `task_update`, `task_delete`, `doc_create`, `doc_delete`, `settings_update`, `profile_update`, `password_change`. Har bir yozuv faqat o'z korxonasida ko'rinadi.
+
+```jsonc
+// Document
+{ "id": 1, "title": "Savdo shartnomasi namunasi", "category": "contract", "description": "", "owner_id": 1,
+  "owner_name": "Aziza Karimova", "shared": true, "created_at": "...", "updated_at": "...", "can_delete": true }
+// Audit
+{ "id": 9, "actor_id": 1, "actor_name": "Aziza Karimova", "action": "settings_update", "target": "AI Ops", "created_at": "..." }
 ```
 
 ### Infratuzilma
@@ -171,12 +203,13 @@ Taklif havolasi: `{FRONTEND_URL}/{locale}/accept-invite?token=...` — **fronten
 | GET `/health/live` | Jarayon tirik (Docker HEALTHCHECK) |
 | GET `/health/ready` | Baza ulanishi bor (load balancer uchun); bo'lmasa 503 |
 
-## Frontend uchun o'tish eslatmalari
+## Frontend ulanishi
 
-Hozirgi frontend (`src/lib/data/service.ts`) mock ombordan ishlaydi. Backendga ulanishda:
+Frontend (`ai-ops-platform`) BFF sifatida ishlaydi: brauzer faqat Next.js bilan gaplashadi, backend tokenlari brauzerga chiqmaydi.
 
-1. `src/lib/auth/session.ts`: login'da `POST /api/v1/auth/login` ga email/parol yuboriladi; `access_token` va `refresh_token` httpOnly cookie'da saqlanadi (brauzer JS'iga bermang).
-2. `service.ts`/`sections.ts` funksiyalari imzosini saqlab, ichida tegishli endpointni chaqiradi. Maydonlar: `assigneeId` → `assignee_id`, `managerId` → `manager_id`, `active` → `is_active`, `updatedAt` → `updated_at`.
-3. Foydalanuvchi yaratish (`POST /api/users`) endi taklif orqali: `POST /invitations/`.
-4. Rol va joriy korxona `GET /auth/me` dan olinadi; `proxy.ts` dagi bo'lim himoyasi `organization.role` bo'yicha ishlaydi.
-5. Hujjatlar, audit, sozlamalar, AI chat va bildirishnomalar hali backendda yo'q (keyingi bosqich).
+1. Login, taklifni qabul qilish va parol tiklash Next.js route handler'lari orqali o'tadi. `access_token` va `refresh_token` imzolangan `aiops_session` httpOnly cookie ichida saqlanadi.
+2. Access token tugashiga 60 soniya qolganda `proxy.ts` uni `/auth/refresh` orqali yangilaydi va cookie'ni almashtiradi. Bir vaqtdagi so'rovlar bitta refresh'ni bo'lishadi, shuning uchun backend'dagi qayta ishlatishni aniqlash ishga tushmaydi.
+3. Maydonlar frontendda camelCase'ga, id'lar satrga aylantiriladi (`assignee_id` → `assigneeId`, `is_active` → `active`).
+4. Frontendda "foydalanuvchi qo'shish" `POST /invitations/` ni chaqiradi; admin kutilayotgan takliflarni ko'radi va bekor qiladi.
+5. Frontend o'zi `X-Forwarded-For` yubormaydi, faqat `FRONTEND_TRUST_PROXY=true` bo'lsa (oldida nginx turganda) mijoz IP'sini uzatadi. Aks holda backend barcha foydalanuvchilarni bitta IP sifatida ko'radi va login limiti umumiy bo'ladi.
+6. Bildirishnomalar alohida jadvalda emas: frontend ularni vazifalar holatidan yig'adi (yangi vazifa, qaytarildi, tasdiqlandi, muddat yaqin, kechikdi, tasdiq kutilmoqda).

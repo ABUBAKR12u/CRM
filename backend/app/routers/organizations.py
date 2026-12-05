@@ -4,10 +4,12 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy import select
 
 from app.database.Base import MyDb
+from app.model.audit_logs import AuditAction
 from app.model.memberships import Membership, Role
 from app.model.organizations import Organization
 from app.scheme.auth import MyOrganization
 from app.scheme.organizations import OrganizationAdd, OrganizationResponse, OrganizationUpdate
+from app.utils.audit import log_audit
 from app.utils.checker import normalize_name
 from app.utils.security import CurrentMember, CurrentSession, require_role
 
@@ -72,6 +74,11 @@ async def get_current_organization(current_member: CurrentMember):
 async def update_current_organization(
     data: OrganizationUpdate, db: MyDb, current_member=Depends(require_role(Role.admin))
 ):
-    current_member.organization.name = normalize_name(data.name)
+    organization = current_member.organization
+    organization.name = normalize_name(data.name)
+    for field in ("ai_enabled", "email_notifications"):
+        if getattr(data, field) is not None:
+            setattr(organization, field, getattr(data, field))
+    log_audit(db, organization.id, current_member.user, AuditAction.settings_update, organization.name)
     await db.commit()
     return current_member.organization

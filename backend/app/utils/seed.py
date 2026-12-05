@@ -6,6 +6,7 @@ from sqlalchemy import select
 from app.database.connection import SessionLocal, engine
 from app.model.branches import Branch
 from app.model.departments import Department
+from app.model.documents import DocCategory, Document
 from app.model.memberships import Membership, Role
 from app.model.organizations import Organization
 from app.model.tasks import Priority, Task, TaskStatus
@@ -28,6 +29,11 @@ COMPANIES = [
             ("Oylik savdo hisoboti", "employee@aiops.uz", TaskStatus.review, Priority.medium, 1),
             ("Yangi narxlar ro'yxati", "bekzod@aiops.uz", TaskStatus.todo, Priority.low, 7),
         ],
+        "documents": [
+            ("Ichki tartib qoidalari", "admin@aiops.uz", DocCategory.policy, True, "Barcha xodimlar uchun"),
+            ("Yetkazib beruvchi bilan shartnoma", "manager@aiops.uz", DocCategory.contract, False, ""),
+            ("Noyabr savdo hisoboti", "employee@aiops.uz", DocCategory.report, False, "Mijozlar kesimida"),
+        ],
     },
     {
         "name": "Beta Savdo",
@@ -38,6 +44,7 @@ COMPANIES = [
             ("Barno Yusupova", "employee@beta.uz", "Employee#2026", Role.employee, "Ombor", None),
         ],
         "tasks": [("Ombor qoldig'ini sanash", "employee@beta.uz", TaskStatus.todo, Priority.medium, 3)],
+        "documents": [("Ombor nizomi", "admin@beta.uz", DocCategory.policy, True, "")],
     },
 ]
 
@@ -90,8 +97,22 @@ async def seed_company(db, company: dict) -> None:
                 due=date.today() + timedelta(days=days),
             )
         )
+    for title, email, category, shared, description in company["documents"]:
+        db.add(
+            Document(
+                organization_id=organization.id,
+                title=title,
+                category=category,
+                description=description,
+                owner_id=users[email].id,
+                shared=shared,
+            )
+        )
     await db.commit()
-    print(f"{company['name']}: {len(users)} ta foydalanuvchi va {len(company['tasks'])} ta vazifa qo'shildi")
+    print(
+        f"{company['name']}: {len(users)} ta foydalanuvchi, {len(company['tasks'])} ta vazifa "
+        f"va {len(company['documents'])} ta hujjat qo'shildi"
+    )
 
 
 async def main() -> None:

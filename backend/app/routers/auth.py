@@ -16,6 +16,7 @@ from app.scheme.auth import (
     ForgotPassword,
     ForgotPasswordResponse,
     MeResponse,
+    MyMembership,
     RefreshToken,
     Register,
     ResetPassword,
@@ -120,7 +121,13 @@ async def logout_all(db: MyDb, session: CurrentSession):
 async def me(db: MyDb, session: CurrentSession):
     organizations = await my_organizations(db, session.user_id)
     current = next((org for org in organizations if org["id"] == session.organization_id), None)
-    return {"user": session.user, "organization": current, "organizations": organizations}
+    membership = None
+    if current:
+        member = await get_member(db, current["id"], session.user_id)
+        membership = MyMembership.model_validate(member)
+        if member.manager_id:
+            membership.manager_name = await db.scalar(select(User.name).where(User.id == member.manager_id))
+    return {"user": session.user, "organization": current, "organizations": organizations, "membership": membership}
 
 
 @router.post("/switch-organization", response_model=MeResponse)
