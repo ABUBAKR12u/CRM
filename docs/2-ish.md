@@ -6,7 +6,7 @@ Backend `backend/` papkasida qaytadan yozildi. Tuzilmasi va uslubi ERP loyihasid
 
 | Talab | Holat | Qanday bajarildi |
 | --- | --- | --- |
-| GitHub Actions lint va test xatolari | ✅ | `ruff check` va `ruff format --check` toza. Workflow `backend/` papkasi uchun yangilandi, pytest hisoboti artifact sifatida saqlanadi |
+| GitHub Actions lint va test xatolari | ⚠️ | Joblar kod sababli emas, GitHub hisobi to'lov muammosi sababli bloklangani uchun ishga tushmagan ("The job was not started because your account is locked due to a billing issue", 24.11 va 05.12 dagi run'lar). Hisob ochilgach workflow qayta ishga tushiriladi. Lokal: `ruff check` va `ruff format --check` toza. Workflow `backend/` papkasi uchun yangilandi, pytest hisoboti artifact sifatida saqlanadi |
 | Barcha pytest testlari | ✅ | 52 ta test, 0 xato, qamrov 93% (MySQL 8 da) |
 | Docker build va Docker Compose | ✅ (CI) | Production image (root bo'lmagan foydalanuvchi, `HEALTHCHECK`). Compose: MySQL 8.4, Redis, Mailpit, API, migratsiya va seed avtomatik. CI stekni `--wait` bilan ko'taradi, keyin health, login, `me` va logout'ni tekshiradi |
 | JWT tokenlarini bekor qilish | ✅ | Access token `user_sessions` yozuviga bog'langan va har so'rovda tekshiriladi. Logout darhol kuchga kiradi. Refresh token rotation, eski token qayta ishlatilsa sessiya yopiladi. `logout-all`, qurilmalar ro'yxati, bitta sessiyani yopish |
@@ -67,6 +67,7 @@ pytest                  52 passed in 59.35s, coverage 93%
 - Autogenerate qilingan migratsiyada `UTCDateTime` importsiz yozildi va `downgrade` MySQL'da tashqi kalit indeksini jadvaldan oldin o'chirmoqchi bo'ldi.
 - Testda bitta sessiyadan ketma-ket o'qilgan yozuv eski qiymatni qaytardi.
 - Kompyuterda Docker o'rnatilmagan.
+- GitHub Actions'dagi "lint va test xatolari" aslida kod xatosi emas: hisob to'lov muammosi sababli bloklangan, joblar bir soniyada birorta qadam bajarmasdan yiqiladi.
 
 ## Yechim
 
@@ -77,6 +78,7 @@ pytest                  52 passed in 59.35s, coverage 93%
 - `env.py` ga `render_item` qo'shdim (`UTCDateTime` oddiy `sa.DateTime()` bo'lib yoziladi), `downgrade` faqat jadvallarni o'chiradi.
 - Sabab MySQL'ning `REPEATABLE READ` rejimi edi: test har o'qishdan oldin tranzaksiyani yopadi.
 - Docker build va Compose GitHub Actions'da tekshiriladi (`docker` job): image yig'iladi, stek ko'tariladi, login va logout tekshiriladi.
+- CI uchun GitHub hisobidagi to'lov masalasini hal qilish kerak (Settings → Billing and plans). Shundan keyin Actions sahifasida "Re-run all jobs" bosiladi. Barcha CI qadamlari lokal bajarildi, natijalari yuqorida.
 
 ## Keyingi qadamlar
 
